@@ -37,6 +37,7 @@ builder
     .WithTools<RunAllTestsTool>(jsonOptions)
     .WithTools<RunAllTestsForProjectTool>(jsonOptions)
     .WithTools<RunAllTestsInClassTool>(jsonOptions)
+    .WithTools<RunAllTestsInClassesTool>(jsonOptions)
     .WithTools<FindTestsTool>(jsonOptions)
     .WithTools<RunTestsTool>(jsonOptions)
     .WithTools<GetFailureDetailsTool>(jsonOptions)

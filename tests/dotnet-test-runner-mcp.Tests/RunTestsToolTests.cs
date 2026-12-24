@@ -754,6 +754,104 @@ public sealed class RunTestsToolTests
         }
     }
 
+    [Fact]
+    public async Task RunTests_TUnitClasses_GroupByNamespaceWithoutMethodDiscovery()
+    {
+        var project = CreateProject("TUnit");
+        try
+        {
+            var runner = new FakeCommandRunner();
+            var result = await CreateTool(runner).RunTests([
+                new TestSelection(project, ClassName: "FirstTests"),
+                new TestSelection(project, ClassName: "SecondTests"),
+                new TestSelection(project, ClassName: "FirstTests"),
+                new TestSelection(project, ClassName: "Other.ThirdTests"),
+            ]);
+
+            Assert.DoesNotContain(runner.Requests, r => r.Arguments.Contains("--list-tests"));
+            Assert.Collection(runner.Requests.Where(IsNativeExecution),
+                r => Assert.Contains("/*/*/(FirstTests)|(SecondTests)/*", r.Arguments),
+                r => Assert.Contains("/*/Other/ThirdTests/*", r.Arguments));
+            Assert.True(result.Selections[2].Deduplicated);
+            Assert.False(result.Selections[0].CountsKnown);
+        }
+        finally
+        {
+            File.Delete(project);
+        }
+    }
+
+    [Fact]
+    public async Task RunTests_VSTestClasses_UseExactTypeAndDeduplicateMethods()
+    {
+        var project = CreateProject("Microsoft.NET.Test.Sdk");
+        try
+        {
+            var runner = new FakeCommandRunner
+            {
+                DiscoveryOutput = "The following Tests are available:\nNs.A.One\nNs.A.Two(1)\nNs.A.Two(2)\nNs.AB.Other\nNs.B.Run\nOther.B.Run\n",
+            };
+            var result = await CreateTool(runner).RunTests([
+                new TestSelection(project, ClassName: "A"),
+                new TestSelection(project, ClassName: "Ns.B"),
+                new TestSelection(project, "Ns.A.One"),
+            ]);
+
+            var execution = Assert.Single(runner.Requests.Where(IsNativeExecution));
+            Assert.Contains("FullyQualifiedName=Ns.A.One|FullyQualifiedName=Ns.A.Two|FullyQualifiedName=Ns.B.Run", execution.Arguments);
+            Assert.True(result.Selections[2].Deduplicated);
+        }
+        finally
+        {
+            File.Delete(project);
+        }
+    }
+
+    [Theory]
+    [InlineData("TUnit", " ", null)]
+    [InlineData("TUnit", "A|*", null)]
+    [InlineData("TUnit", "A", "Method")]
+    [InlineData("Microsoft.NET.Test.Sdk", "Missing", null)]
+    public async Task RunTests_InvalidClass_StopsBatch(string package, string name, string? method)
+    {
+        var project = CreateProject(package);
+        try
+        {
+            var runner = new FakeCommandRunner { DiscoveryOutput = "The following Tests are available:\nNs.A.One\n" };
+            var result = await CreateTool(runner).RunTests([
+                new TestSelection(project, ClassName: "A"),
+                new TestSelection(project, method, name),
+            ]);
+            Assert.NotEmpty(result.UnmatchedSelections);
+            Assert.DoesNotContain(runner.Requests, IsNativeExecution);
+        }
+        finally
+        {
+            File.Delete(project);
+        }
+    }
+
+    [Fact]
+    public async Task RunAllTestsInClasses_EmptyOrNullNames_NeverRunWholeProject()
+    {
+        var project = CreateProject("TUnit");
+        try
+        {
+            var runner = new FakeCommandRunner();
+            var tool = new RunAllTestsInClassesTool(CreateTool(runner));
+            var empty = await tool.RunAllTestsInClasses(project, []);
+            var missing = await tool.RunAllTestsInClasses(project, [null!]);
+
+            Assert.Equal(TestOutcome.Error, empty.Outcome);
+            Assert.Equal(TestOutcome.Error, missing.Outcome);
+            Assert.DoesNotContain(runner.Requests, IsNativeExecution);
+        }
+        finally
+        {
+            File.Delete(project);
+        }
+    }
+
     private static bool IsNativeExecution(CommandRequest request) =>
         request.Arguments.Length > 0
         && !string.Equals(request.Arguments[0], "msbuild", StringComparison.Ordinal)

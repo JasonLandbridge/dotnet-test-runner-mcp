@@ -43,7 +43,7 @@ public sealed class RunTestsTool
     )]
     public async Task<Result> RunTests(
         [Description(
-            "Test selections. Set TestName to null to run a whole project; method selections must match discovered names exactly."
+            "Provide projectPath and either className (one per class, short or qualified) or testName (exact discovered method). Omit both for a whole project. TUnit short class names match across namespaces."
         )]
             TestSelection[] selections,
         [Description("Allow a method selector to run multiple discovered test cases. Default is false.")]
@@ -202,6 +202,14 @@ public sealed class RunTestsTool
                 continue;
             }
 
+            var className = TrimOrNull(selection.ClassName);
+            if (selection.ClassName is not null && (selection.TestName is not null || className is null))
+            {
+                AddIssue(index, selection, TestOutcome.Error,
+                    "ClassName must be non-empty and cannot be combined with TestName.", [], null);
+                continue;
+            }
+
             if (selection.TestName is null)
             {
                 if (!projectDialects.TryGetValue(canonicalProjectPath, out var projectDialect))
@@ -242,23 +250,31 @@ public sealed class RunTestsTool
                     continue;
                 }
 
-                prepared.Add(
-                    new PreparedSelection(
+                if (className is not null && !TestBatchCommandBuilder.IsSupportedClass(projectDialect, className))
+                {
+                    AddIssue(index, selection, TestOutcome.Error,
+                        $"Unsupported class name '{className}' or runner '{projectDialect}'. Use a short or qualified class name without filter syntax.", [], null);
+                    continue;
+                }
+
+                if (className is null || projectDialect == TestRunnerDialect.TUnit)
+                {
+                    prepared.Add(new PreparedSelection(
                         index,
-                        selection with { ProjectPath = projectPath, TestName = null },
+                        selection with { ProjectPath = projectPath, ClassName = className },
                         projectPath,
                         canonicalProjectPath,
-                        true,
-                        [],
+                        className is null,
+                        className is null ? [] : [className],
                         projectDialect,
-                        null
-                    )
-                );
-                continue;
+                        className is null ? null : className[..(className.LastIndexOf('.') + 1)]
+                    ));
+                    continue;
+                }
             }
 
             var testName = TrimOrNull(selection.TestName);
-            if (testName is null)
+            if (testName is null && className is null)
             {
                 AddIssue(
                     index,
@@ -313,10 +329,10 @@ public sealed class RunTestsTool
             var candidates = discovery
                 .Tests.Where(test =>
                     PathsEqual(test.ProjectPath, projectPath, effectiveWorkingDirectory)
-                    && (
-                        string.Equals(test.Selector, testName, StringComparison.Ordinal)
-                        || string.Equals(test.DisplayName, testName, StringComparison.Ordinal)
-                    )
+                    && (className is not null
+                        ? MatchesClass(test.Selector, className)
+                        : string.Equals(test.Selector, testName, StringComparison.Ordinal)
+                            || string.Equals(test.DisplayName, testName, StringComparison.Ordinal))
                 )
                 .Distinct()
                 .ToArray();
@@ -327,7 +343,7 @@ public sealed class RunTestsTool
                     index,
                     selection,
                     TestOutcome.NotFound,
-                    $"No discovered test exactly matches '{testName}'.",
+                    $"No discovered test exactly matches '{className ?? testName}'.",
                     [],
                     null
                 );
@@ -339,7 +355,7 @@ public sealed class RunTestsTool
                 .Distinct(StringComparer.Ordinal)
                 .Take(20)
                 .ToArray();
-            var ambiguous = candidates.Length > 1 || candidates.Any(candidate => candidate.IsAmbiguous);
+            var ambiguous = className is null && (candidates.Length > 1 || candidates.Any(candidate => candidate.IsAmbiguous));
             if (ambiguous && !allowMultipleMatches)
             {
                 AddIssue(
@@ -409,13 +425,13 @@ public sealed class RunTestsTool
             prepared.Add(
                 new PreparedSelection(
                     index,
-                    selection with { ProjectPath = projectPath, TestName = testName },
+                    selection with { ProjectPath = projectPath, TestName = testName, ClassName = className },
                     projectPath,
                     canonicalProjectPath,
                     false,
                     selectors,
                     dialect,
-                    candidates[0]
+                    null
                 )
             );
         }
@@ -432,7 +448,7 @@ public sealed class RunTestsTool
                     value.InputIndex,
                     value.Selection,
                     TestOutcome.Ambiguous,
-                    "A whole-project selection overlaps a method selection for the same project; submit one scope only.",
+                    "A whole-project selection overlaps a class or method selection for the same project; submit one scope only.",
                     [],
                     null
                 );
@@ -444,13 +460,12 @@ public sealed class RunTestsTool
 
         var plans = new List<ExecutionPlan>();
         foreach (
-            var projectGroup in prepared.GroupBy(
-                value => value.CanonicalProjectPath,
-                PathComparer
-            )
+            var scope in prepared
+                .GroupBy(value => value.CanonicalProjectPath, PathComparer)
+                .SelectMany(project => project.GroupBy(value => value.ClassNamespace))
         )
         {
-            var requests = projectGroup.ToList();
+            var requests = scope.ToList();
             var primary = requests[0];
             var selectors = primary.IsWholeProject
                 ? []
@@ -485,6 +500,17 @@ public sealed class RunTestsTool
         }
     }
 
+    private static bool MatchesClass(string selector, string className)
+    {
+        var separator = selector.LastIndexOf('.');
+        if (separator < 0)
+            return false;
+        var type = selector.AsSpan(0, separator);
+        if (!className.Contains('.'))
+            type = type[(type.LastIndexOf('.') + 1)..];
+        return type.SequenceEqual(className);
+    }
+
     private async Task<Execution> ExecutePlanAsync(
         ExecutionPlan plan,
         string? workingDirectory,
@@ -498,6 +524,11 @@ public sealed class RunTestsTool
         if (plan.Primary.IsWholeProject)
         {
             arguments = TestCommandBuilder.BuildProjectRun(dialect, plan.Primary.ProjectPath);
+        }
+        else if (plan.Primary.ClassNamespace is { } classNamespace)
+        {
+            arguments = TestBatchCommandBuilder.BuildTUnitClasses(
+                plan.Primary.ProjectPath, classNamespace, plan.Selectors);
         }
         else if (
             !TestBatchCommandBuilder.TryBuild(
@@ -588,7 +619,7 @@ public sealed class RunTestsTool
                 TestOutcome.NotFound,
                 plan.Primary.IsWholeProject
                     ? "No tests found."
-                    : "No tests matched the method filter.",
+                    : "No tests matched the requested filter.",
                 runResult.CommandResult.ExitCode,
                 0,
                 0,
@@ -760,7 +791,8 @@ public sealed class RunTestsTool
         foreach (var planResult in executionResults)
         {
             var countsCanBeAttributed =
-                planResult.Execution.CountsKnown && planResult.Plan.Selectors.Length <= 1;
+                planResult.Execution.CountsKnown
+                && planResult.Plan.Primary.Selectors.Length == planResult.Plan.Selectors.Length;
             var seenSelectors = new HashSet<string>(StringComparer.Ordinal);
             var wholeProjectSeen = false;
             foreach (var request in planResult.Plan.Requests)
@@ -768,7 +800,7 @@ public sealed class RunTestsTool
                 var isPrimary = request.InputIndex == planResult.Plan.Primary.InputIndex;
                 var contributesToNativeRun = request.IsWholeProject
                     ? !wholeProjectSeen
-                    : request.Selectors.Any(seenSelectors.Add);
+                    : AddSelectors(request.Selectors, seenSelectors);
                 wholeProjectSeen |= request.IsWholeProject;
                 var countsKnown = countsCanBeAttributed && isPrimary;
                 var selectionFailureIds = countsKnown
@@ -1150,8 +1182,15 @@ public sealed class RunTestsTool
         bool IsWholeProject,
         string[] Selectors,
         TestRunnerDialect Dialect,
-        TestCatalog.DiscoveredTest? Candidate
+        string? ClassNamespace
     );
+
+    private static bool AddSelectors(string[] selectors, HashSet<string> seen)
+    {
+        var before = seen.Count;
+        seen.UnionWith(selectors);
+        return seen.Count != before;
+    }
 
     private sealed class ExecutionPlan(
         PreparedSelection primary,

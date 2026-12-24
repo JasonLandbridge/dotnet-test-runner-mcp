@@ -56,6 +56,7 @@ try
         "run_all_tests",
         "run_all_tests_for_project",
         "run_all_tests_in_class",
+        "run_all_tests_in_classes",
         "run_changed_tests",
         "run_single_test",
         "run_tests",

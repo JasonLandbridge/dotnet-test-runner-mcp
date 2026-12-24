@@ -18,10 +18,10 @@ public sealed class GetFailureDetailsTool(TestRunStore store)
 
     [McpServerTool(UseStructuredContent = true)]
     [Description(
-        "Retrieves bounded failure messages, optional stack traces, and optional captured output retained by run_tests. Use diagnosticField to budget one artifact field independently; failure identifiers are opt-in metadata."
+        "Retrieves bounded failure messages, optional stack traces, and optional captured output for a retained run. Use diagnosticField to budget one artifact field independently; failure identifiers are opt-in metadata."
     )]
     public Result GetFailureDetails(
-        [Description("Run identifier returned by run_tests or run_changed_tests.")] string runId,
+        [Description("Run identifier returned by run_tests, run_all_tests_in_classes or run_changed_tests.")] string runId,
         [Description("Optional failure identifier. Omit to retrieve a page of failures.")] string? failureId = null,
         [Description("Include retained stack traces. Default is false.")] bool includeStackTrace = false,
         [Description("Include retained per-failure and run-level stdout/stderr. Default is false.")] bool includeOutput = false,

@@ -92,6 +92,34 @@ public sealed class AgentWorkflowIntegrationTests
             StringComparison.Ordinal
         );
 
+        var classes = await Call(client, "run_tests", new()
+        {
+            ["selections"] = new[]
+            {
+                new { projectPath = project, className = "TestBatchCommandBuilderTests" },
+                new { projectPath = project, className = "TestListParserTests" },
+            },
+        }, timeout.Token);
+        Assert.Equal("Passed", classes["Outcome"]!.GetValue<string>());
+        var classRun = Assert.Single(classes["ProjectExecutions"]!.AsArray());
+        var selectors = classRun!["NativeSelectors"]!.AsArray().Select(node => node!.GetValue<string>()).ToArray();
+        Assert.Contains(method, selectors);
+        Assert.Contains("DotnetTestRunnerMcp.Tests.TestBatchCommandBuilderTests.TryBuild_VSTest_UsesOneExactUnionFilter", selectors);
+        Assert.All(selectors, selector => Assert.True(
+            selector.StartsWith("DotnetTestRunnerMcp.Tests.TestBatchCommandBuilderTests.", StringComparison.Ordinal)
+            || selector.StartsWith("DotnetTestRunnerMcp.Tests.TestListParserTests.", StringComparison.Ordinal)));
+
+        var namedClasses = await Call(client, "run_all_tests_in_classes", new()
+        {
+            ["projectPath"] = project,
+            ["classNames"] = new[] { "TestBatchCommandBuilderTests", "TestListParserTests", "TestListParserTests" },
+        }, timeout.Token);
+        Assert.Equal("Passed", namedClasses["Outcome"]!.GetValue<string>());
+        Assert.Equal(classes["TestCount"]!.GetValue<int>(), namedClasses["TestCount"]!.GetValue<int>());
+        var namedRun = Assert.Single(namedClasses["ProjectExecutions"]!.AsArray());
+        Assert.True(JsonNode.DeepEquals(classRun["NativeSelectors"], namedRun!["NativeSelectors"]));
+        Assert.True(namedClasses["Selections"]![2]!["Deduplicated"]!.GetValue<bool>());
+
         var gitRoot = Path.Combine(Path.GetTempPath(), $"agent-workflow-git-{Guid.NewGuid():N}");
         Directory.CreateDirectory(gitRoot);
         try

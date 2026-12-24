@@ -2,6 +2,21 @@ namespace DotnetTestRunnerMcp.Tools;
 
 internal static class TestBatchCommandBuilder
 {
+    internal static bool IsSupportedClass(TestRunnerDialect dialect, string name) =>
+        dialect is TestRunnerDialect.VSTest or TestRunnerDialect.TUnit
+        && name.Split('.').All(part => part.Length > 0
+            && part.All(c => char.IsLetterOrDigit(c) || c == '_'));
+
+    internal static string[] BuildTUnitClasses(string project, string namespacePrefix, string[] selectors)
+    {
+        var ns = namespacePrefix.Length == 0 ? "*" : namespacePrefix[..^1];
+        var classes = selectors.Length == 1
+            ? selectors[0][namespacePrefix.Length..]
+            : string.Join("|", selectors.Select(name => $"({name[namespacePrefix.Length..]})"));
+        return [.. TestCommandBuilder.BuildProjectRun(TestRunnerDialect.TUnit, project),
+            "--treenode-filter", $"/*/{ns}/{classes}/*"];
+    }
+
     internal static bool TryBuild(
         TestRunnerDialect dialect,
         string projectPath,

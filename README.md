@@ -77,7 +77,7 @@ Then ask your agent: **“Find the tests for CalculatorTests, run them, and summ
 | --- | --- |
 | `inspect_test_environment` | Check the resolved directory, SDK, runner, and selection/reporting limitations without restoring, building, or running tests. |
 | `find_tests` | Search by name across projects; get complete display names, method selectors, ambiguity warnings, and paginated results. |
-| `run_tests` | Validate a batch, combine selected methods into one native run per project, and return a retained `RunId`. |
+| `run_tests` | Batch classes, methods, or projects and return a retained `RunId`. |
 | `get_failure_details` | Retrieve failure messages, optional stack traces, and captured output from a retained run. |
 | `run_changed_tests` | Preview or execute affected test projects, with bounded changed-file → owner → dependent-test explanation chains. |
 
@@ -89,10 +89,11 @@ Then ask your agent: **“Find the tests for CalculatorTests, run them, and summ
 | `list_tests_summary` | Get counts, optionally filtered by project/prefix; include up to 200 names. |
 | `run_single_test` | Run a method. |
 | `run_all_tests_in_class` | Run tests matching a class. |
+| `run_all_tests_in_classes` | Run only a list of named classes in one project and return a retained `RunId`. |
 | `run_all_tests_for_project` | Run one test project. |
 | `run_all_tests` | Run the solution's tests. |
 
-Pass a project path to the shortcut method/class tools; otherwise they select the first eligible project. Only `run_tests` and `run_changed_tests` produce run IDs for `get_failure_details`. Discovery, inspection, and execution tools accept an optional `workingDirectory` override.
+Pass a project path to the single-method and single-class shortcuts; otherwise they select the first eligible project. `run_all_tests_in_classes`, `run_tests` and `run_changed_tests` produce run IDs for `get_failure_details`. Discovery, inspection, and execution tools accept an optional `workingDirectory` override.
 
 ## Agent workflow
 
@@ -128,7 +129,18 @@ Use each match's `ProjectPath` and `Selector` in `run_tests`. Check `SelectorSup
 }
 ```
 
-Omitting `testName` runs the whole project. The entire batch is validated before execution, including successful discovery; validation errors run nothing and appear in `UnmatchedSelections`. Duplicate selections are deduplicated; overlapping whole-project/method selections are rejected. Projects run sequentially, with distinct method selections combined into one native filter.
+For multiple classes in one project, call **`run_all_tests_in_classes`** directly. No method list or `allowMultipleMatches` flag is needed:
+
+```json
+{
+  "projectPath": "tests/My.Tests/My.Tests.csproj",
+  "classNames": ["CalculatorTests", "ParserTests"]
+}
+```
+
+For mixed batches or multiple projects, use `run_tests` with either `className` or `testName` per entry. Omit both to run the whole project. Whole-project and filtered selections cannot overlap. Validation errors run nothing and appear in `UnmatchedSelections`.
+
+Short class names match across namespaces. Use qualified names to narrow the scope. VSTest combines discovered methods from selected classes and explicit methods into one exact filter per project. TUnit combines short class names in one native filter; qualified classes are grouped by namespace and method filters run separately. TUnit discovery may omit class names, so class existence is checked only by the native run; a missing class in a matching union may go unnoticed. Generic MTP supports whole projects only.
 
 TUnit short selectors cannot identify a unique case/class. Set `allowMultipleMatches=true` only when running all matching cases is intended.
 
